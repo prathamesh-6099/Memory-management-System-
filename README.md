@@ -1,860 +1,318 @@
-# Long-Form Memory System - Phases 1-5
+# Memora — Long-Form AI Memory Management System
 
-A production-grade memory system for AI agents that enables accurate recall across 1,000+ conversation turns.
+> **🏆 Rank 2 — NeuroHack Challenge 2026 (IIT Guwahati × Smallest.ai)**  
+> Secured **2nd Place** in the **NeuroHack Challenge 2026** (Machine Learning Conclave), organized by **IITG.ai (IIT Guwahati)** in collaboration with **Smallest.ai**, for building scalable AI systems with long-term memory capabilities beyond traditional context windows ([Verify Certificate](https://verification.givemycertificate.com/v/671648fa-3d39-49ad-839e-32ec3c0fb3d5)).
 
-## What This Is
+<details>
+<summary>View Certificate of Excellence (NeuroHack Challenge 2026 — Rank 2)</summary>
 
-This is **Phases 1-5** of a 6-phase implementation plan for a complete long-form memory system.
+![NeuroHack Challenge 2026 Rank 2 Certificate](assets/neurohack-2026-certificate.jpg)
 
-### Phase 1 Features:
-- ✅ Flat file storage for Core Memory (always-injected user identity)
-- ✅ Redis storage for Long-Term Memory (persistent across sessions)
-- ✅ Two-stage extraction pipeline (heuristic filter + pattern-based classifier)
-- ✅ Basic retrieval (type-priority + recency-based)
-- ✅ Automated deduplication
-- ✅ Full memory pipeline: Extract → Store → Retrieve → Inject
+</details>
 
-### Phase 2 Features:
-- ✅ Vector store (Qdrant) for semantic search
-- ✅ Embedding generation with sentence-transformers
-- ✅ Semantic similarity search
-- ✅ Multi-signal ranking (semantic + type + recency)
-
-### Phase 3 Features:
-- ✅ Stage 3 LLM-based extraction for complex cases
-- ✅ Multi-provider support (OpenAI, Anthropic, Groq)
-- ✅ Semantic deduplication using vector similarity
-- ✅ Memory updates and superseding
-- ✅ Confidence scoring with certainty modifiers
-- ✅ Confidence boosting for repeated mentions
-
-### Phase 4 Features:
-- ✅ Background consolidation worker
-- ✅ Memory decay for old/unused memories
-- ✅ Memory merging for similar content
-- ✅ Promotion to Core Memory
-- ✅ 5-signal ranking (semantic + type + recency + frequency + confidence)
-- ✅ Access tracking for frequency scoring
-
-### Phase 5 Features:
-- ✅ RAGAS-based evaluation framework
-- ✅ Synthetic conversation generator (200 test samples)
-- ✅ Extraction accuracy metrics (Precision, Recall, F1)
-- ✅ Retrieval quality metrics (Context Precision/Recall, MRR)
-- ✅ Distance sweep tests (10-1000 turn recall)
-- ✅ Consolidation quality evaluation
-- ✅ Automated test runner with comprehensive reporting
-
-### Recent Improvements (February 2026):
-- ✅ **Hybrid Retrieval System**: Dual-branch architecture (semantic + recency) achieving **100% long-term recall** at all distances (10-1000 turns)
-- ✅ **Payment Domain Support**: Extended extraction pipeline with 13 payment-specific regex patterns (account numbers, amounts, due dates, payment status)
-- ✅ **Multi-Key API Rotation**: Support for 4 simultaneous Groq API keys with automatic rotation on rate limits (400k tokens/day total capacity)
-- ✅ **Optimized Extraction**: Reduced Stage 3 LLM calls from ~100% to **13.3%** through enhanced Phase 1/2 patterns
-- ✅ **1000-Turn Validation**: Comprehensive latency testing showing **575ms mean processing**, **294ms mean retrieval** across 1000 conversation turns
-- ✅ **5-Signal Ranking Optimization**: Rebalanced weights (30/40/10/5/15) for improved context recall (80.1%)
-
-> **Status:** All 5 phases verified working with production-grade performance as of February 2026
+A multi-layer, persistent memory management engine for conversational AI agents that preserves and retrieves user facts, preferences, constraints, instructions, and commitments across 1,000+ conversation turns. Built for AI agent and backend engineers integrating long-term memory into customer service bots, financial/payment assistants, and personal AI assistants without bloating LLM context windows. The system combines a 3-stage extraction pipeline (heuristic sensory filter, regex pattern classifier, and multi-provider LLM fallback) with dual-layer storage (human-editable Markdown core memory, Redis state/indices, and Qdrant vector embeddings), hybrid semantic-plus-recency retrieval ranked by a 5-signal scorer, and periodic background consolidation (decay, merging, and core promotion).
 
 ---
 
-## 📚 Documentation
+## System Architecture & Data Flow
 
-- **[README.md](README.md)** - Complete project documentation (this file)
-- **[EXECUTIVE_SUMMARY.md](EXECUTIVE_SUMMARY.md)** - Quick overview for stakeholders
-- **[RESULTS_FEBRUARY_2026.md](RESULTS_FEBRUARY_2026.md)** - Detailed optimization results and benchmarks ⭐
-- **[ARCHITECTURE.md](ARCHITECTURE.md)** - System architecture and data flow diagrams
-- **[QUICK_REFERENCE.md](QUICK_REFERENCE.md)** - Developer cheat sheet for common operations
-- **[CHANGELOG.md](CHANGELOG.md)** - Version history and improvements
+This repository implements an **in-process Python library and CLI/evaluation harness** (`MemorySystem`) rather than an HTTP service or web UI. Host agent applications invoke `MemorySystem.process_turn()` per conversation turn, which runs extraction, deduplication, persistence, hybrid retrieval, and optional consolidation before returning a token-budgeted prompt context string and active-memory telemetry.
+
+```mermaid
+flowchart TD
+    Caller["Host AI Agent / CLI Script"] -->|"user_message, priority_types"| MS["MemorySystem.process_turn()"]
+
+    subgraph Extraction["3-Stage Extraction Pipeline (MemoryExtractor)"]
+        S1["Stage 1: Sensory Filter\n(Length, keywords, question, specificity)"]
+        S2["Stage 2: Regex Classifier\n(Personal, constraint, entity, payment patterns)"]
+        S3["Stage 3: LLMExtractor Fallback\n(Groq multi-key / OpenAI / Anthropic)"]
+        S1 -->|"score >= 0.3"| S2
+        S2 -->|"empty & heuristic > 0.5\nor max conf < 0.7"| S3
+    end
+
+    MS --> S1
+
+    subgraph Storage["Deduplication & Multi-Layer Storage"]
+        Dedup{"Semantic Dedup\n(Qdrant cosine >= 0.92)"}
+        Redis[("RedisStore\nHashes mem:*, dedup:*, type:*, recent_memories")]
+        Qdrant[("VectorStore (Qdrant)\n384-dim all-MiniLM-L6-v2 vectors")]
+        Flat[("FlatFileStore\nCORE / PREFERENCES / INSTRUCTIONS / CONSTRAINTS.md")]
+        Dedup -->|"New or is_update"| Redis
+        Dedup -->|"New or is_update"| Qdrant
+        Dedup -->|"Duplicate & not update"| Boost["RedisStore.boost_confidence()"]
+    end
+
+    S2 --> Dedup
+    S3 --> Dedup
+
+    subgraph Retrieval["Hybrid Retrieval & 5-Signal Ranking (MemoryRetriever)"]
+        B1["Semantic Branch\n(Qdrant search_similar, user_id filter)"]
+        B2["Recency Branch\n(Redis zrevrange recent_memories)"]
+        B3["Always-On & Priority Types\n(constraint, instruction, priority_types)"]
+        Rank["5-Signal Scorer & Filter\n(Semantic + Type + Recency + Freq + Conf,\nfilter superseded, trim to token budget)"]
+        B1 --> Rank
+        B2 --> Rank
+        B3 --> Rank
+    end
+
+    MS --> B1
+    MS --> B2
+    MS --> B3
+    Redis --> B2
+    Redis --> B3
+    Qdrant --> B1
+
+    subgraph Consolidation["Background Consolidation (Every 50 Turns)"]
+        CW["ConsolidationWorker"]
+        Decay["Decay & Prune\n(age >= 100 turns)"]
+        Merge["Semantic Merge\n(cosine >= 0.85)"]
+        Promote["Core Promotion\n(conf >= 0.90, mentions >= 3, access >= 5)"]
+        CW --> Decay
+        CW --> Merge
+        CW --> Promote
+        Promote --> Flat
+    end
+
+    MS -->|"turn % interval == 0"| CW
+    Flat -->|"Always-injected core memory"| Out["Return (memory_context, stats)"]
+    Rank -->|"Formatted top-K memories + active_memories"| Out
+    Out --> Caller
+```
+
+### Key Architectural Components
+
+1. **Orchestrator (`MemorySystem`)**: Owns turn state (`turn_number`), coordinates `MemoryExtractor`, `FlatFileStore`, `RedisStore`, optional `EmbeddingService`/`VectorStore`, `MemoryRetriever`, and `ConsolidationWorker`, and exposes active-memory provenance (`memory_id`, `origin_turn`, `last_used_turn`, `confidence`, `mention_count`, `access_count`) in `stats['active_memories']`.
+2. **Core Memory (`FlatFileStore`)**: Reads and updates per-user Markdown files (`CORE.md`, `PREFERENCES.md`, `INSTRUCTIONS.md`, `CONSTRAINTS.md`) under `memory/<user_id>/`. Content from non-empty files is injected on every turn under `### CORE MEMORY (Always Active)`.
+3. **Structured State & Indices (`RedisStore`)**: Stores full memory records as Redis hashes (`mem:<memory_id>`), maintains key-based deduplication (`dedup:<type>:<key>`), type sets (`type:<type>`), and a timestamp-ordered sorted set (`recent_memories`), configured with AOF (`appendfsync everysec`) and RDB snapshots in `redis.conf`.
+4. **Vector Index (`EmbeddingService` + `VectorStore`)**: Generates 384-dimensional local embeddings via `sentence-transformers` (`all-MiniLM-L6-v2`) and stores them in a Qdrant cosine collection (`memory_vectors`) with deterministic 64-bit MD5-derived point IDs and `memory_type` / `user_id` payload filtering.
+5. **Hybrid Retrieval (`MemoryRetriever`)**: Combines vector similarity results, unfiltered recent memories (Phase 5–6 `HYBRID_RETRIEVAL_ENABLED`), and always-on `constraint`/`instruction` records, removes superseded entries, scores candidates with a 5-signal (or 3-signal) weighted sum, enforces `MAX_MEMORIES_TO_RETRIEVE` and `MEMORY_TOKEN_BUDGET`, and increments access counters.
+6. **Consolidation (`ConsolidationWorker`)**: Runs periodically (`CONSOLIDATION_INTERVAL_TURNS = 50`) or on demand (`run_consolidation(force=True)`) to decay stale memories, delete memories below `MIN_DECAY_CONFIDENCE`, merge redundant same-type memories, and append high-value memories into Core Memory Markdown files.
 
 ---
 
-## Quick Start
+## Core Features & Technical Capabilities
+
+*Note: There are no HTTP/REST endpoints or frontend UI components in this repository; all capabilities are exposed via the Python `MemorySystem` API and CLI demo/evaluation scripts.*
+
+- **Programmatic Public API (`MemorySystem`)**:
+  - `process_turn(user_message, priority_types=None)` — Runs extraction, semantic/key deduplication, storage, hybrid retrieval, prompt formatting, and periodic consolidation; returns `(memory_context, stats)`.
+  - `get_prompt_context(user_message, priority_types=None)` — Executes retrieval and prompt composition without extracting/storing new memories.
+  - `update_core_memory(file, section, field, value)` — Updates structured fields in a user's Core Memory Markdown file.
+  - `run_consolidation(force=False)` / `get_consolidation_stats()` / `is_consolidation_enabled()` — Manual and status interfaces for Phase 4 consolidation.
+  - `get_statistics()`, `health_check()`, `clear_memories()` — Diagnostics, store connectivity checks, and reset helpers.
+- **3-Stage Memory Extraction (`MemoryExtractor` & `LLMExtractor`)**:
+  - **Stage 1 (Sensory Filter)**: Rejects messages `< 5` chars or exact greetings (`hi`, `hello`, `hey`, `thanks`, `ok`, `okay`, `cool`, `nice`) and computes a weighted heuristic score (`length`: 0.30, `keywords`: 0.40, `question`: 0.15, `specificity`: 0.15) against `SENSORY_FILTER_THRESHOLD = 0.3`.
+  - **Stage 2 (Pattern Classifier)**: Extracts typed memories (`preference`, `constraint`, `entity`, `commitment`, `instruction`, plus 12 payment/financial regex patterns in `memory-system-phase1-6/src/extractor.py` for account numbers, payment/due amounts, due/deadline dates, payment status, arrangements, and customer/speaker names). Applies `CONFIDENCE_MODIFIERS` (`+0.1` for `always`/`never`/`definitely`/`absolutely`/`must`; `-0.2` for `maybe`/`perhaps`/`possibly`/`might`; `-0.15` for `sometimes`/`occasionally`/`could`).
+  - **Stage 3 (LLM Escalation)**: Escalates to `LLMExtractor` (`llama-3.3-70b-versatile` on Groq by default, or OpenAI / Anthropic) with a 3-turn rolling `context_buffer` when Stage 2 yields no results on high-heuristic messages (`> 0.5`) or max confidence `< 0.7`. Merges Stage 2 and Stage 3 outputs by `(type, key)` preferring higher confidence, and filters out memories below `MIN_CONFIDENCE_TO_STORE = 0.6`.
+- **Dual-Layer Deduplication & Superseding**:
+  - Key-based deduplication in Redis (`dedup:<type>:<key>`) refreshes timestamp recency and boosts confidence.
+  - Semantic deduplication via `VectorStore.find_similar_for_dedup()` (`threshold = 0.92`, same `memory_type` and `user_id` in Phase 5–6). Repeated mentions increment `mention_count` and boost confidence (`+0.1` capped at `0.95`); memories flagged `is_update=True` store the new record and link `superseded_by` / `supersedes`.
+- **Hybrid Retrieval & Multi-Signal Ranking**:
+  - Supports 5-signal weighted ranking: `semantic`, `type` (`TYPE_PRIORITIES`: `constraint=1.0`, `instruction=0.95`, `commitment=0.8`, `preference=0.7`, `entity=0.6`, `fact=0.5`, `event=0.4`), `recency` (`exp(-RECENCY_DECAY_RATE * turns_ago)`), `frequency` (combining `access_count / FREQUENCY_MAX_ACCESSES` and `exp(-FREQUENCY_DECAY_RATE * access_recency)`), and `confidence`.
+  - Phase 5–6 (`memory-system-phase1-6/src/config.py`) tunes `RANKING_WEIGHTS_5_SIGNAL` to `{semantic: 0.30, type: 0.40, recency: 0.10, frequency: 0.05, confidence: 0.15}`, reduces `RECENCY_DECAY_RATE` from `0.1` to `0.001`, enables `HYBRID_RETRIEVAL_ENABLED = True` (`RECENCY_RETRIEVAL_LIMIT = 50`, `RECENCY_FALLBACK_SEMANTIC_SCORE = 0.15`), and raises `MAX_MEMORIES_TO_RETRIEVE` to `50` / `MEMORY_TOKEN_BUDGET` to `3000`.
+- **Automated Evaluation Suite (`memory-system-phase1-6/evaluation/`)**:
+  - `ConversationGenerator` creates synthetic multi-turn conversations and distance-sweep benchmarks (10, 50, 100, 500, 1000 turns).
+  - `MemorySystemEvaluator` computes extraction Precision/Recall/F1, RAGAS-style Context Precision/Context Recall/MRR/Top-K, distance-sweep recall, and consolidation metrics.
+  - Recorded run in `evaluation/results/evaluation_results.json` reports `89.6%` extraction F1 (on 50 conversations) and `100%` distance-sweep recall at 10, 50, 100, 500, and 1000 turns; `latency_results_1000_turns.txt` records `574.57ms` mean (`1333.14ms` P95) processing and `293.90ms` mean (`378.58ms` P95) retrieval across 1,000 turns.
+
+---
+
+## Tech Stack & Key Design Decisions
+
+| Technology / Library | Role in Project | Why It Fits This Role |
+|---|---|---|
+| **Python 3.8+** (`MemorySystem`, `src/`) | Core pipeline orchestration, heuristic/regex extraction, ranking, and evaluation | Enables in-process execution with direct bindings to ML embeddings (`sentence-transformers`) and data stores without IPC overhead. |
+| **Redis 7** (`redis==5.0.1`, `redis:7-alpine`) | Primary structured store and temporal/type index (`mem:*`, `dedup:*`, `type:*`, `recent_memories`) | Sub-millisecond hash/set/sorted-set lookups with AOF (`appendfsync everysec`) and RDB persistence for durable cross-session state. |
+| **Qdrant** (`qdrant-client==1.7.0`, `qdrant/qdrant:v1.7.4`) | Vector store for semantic search and deduplication (`memory_vectors`, cosine distance) | Fast HNSW similarity search with structured payload filtering (`memory_type`, `user_id`) and containerized persistence. |
+| **Sentence-Transformers** (`>=3.0.0`, `all-MiniLM-L6-v2`) + **NumPy** (`>=1.21.0`) | Local 384-dimensional embedding generation for memories and queries | Zero API cost, data privacy, and low per-query latency after lazy one-time model load. |
+| **Groq SDK** (`>=0.4.0`, `llama-3.3-70b-versatile`) / **OpenAI** (`>=1.0.0`) / **Anthropic** (`>=0.18.0`) | Optional Stage 3 LLM extraction fallback for ambiguous or complex turns | Multi-provider abstraction with Groq as the default low-latency inference backend; called only on escalated turns (~13% in benchmarked payment runs). |
+| **Markdown Flat Files** (`FlatFileStore`) | Always-injected Core Memory (`CORE.md`, `PREFERENCES.md`, `INSTRUCTIONS.md`, `CONSTRAINTS.md`) | Human-readable, directly editable, zero-latency storage for high-priority user identity and hard rules. |
+| **Docker Compose** | Local orchestration of Redis (`6379`) and Qdrant (`6333` HTTP / `6334` gRPC) | Reproducible single-command backing services with persistent named volumes (`redis_data`, `qdrant_data`). |
+| **Evaluation & Plotting Stack** (`ragas`, `datasets`, `langchain`, `scikit-learn`, `pytest`, `matplotlib`, `seaborn`, `pandas`) | Phase 5–6 benchmarking, metrics calculation, and recency-decay visualization | Standardizes retrieval/extraction scoring and visualizes decay/ranking trade-offs across 1,000-turn sweeps. |
+
+---
+
+## Project Directory Structure
+
+```text
+.
+├── README.md                                        # Root repository documentation (this file)
+├── assets/
+│   └── neurohack-2026-certificate.jpg               # NeuroHack Challenge 2026 (IITG.ai × Smallest.ai) Rank 2 certificate
+└── Memory-management-System-/                       # Primary project repository
+    ├── LICENSE                                      # MIT License and third-party license/citation notices
+    ├── README.md                                    # Original phase-by-phase repository overview
+    ├── Memory-System-phase1-4/                      # Complete runnable Phases 1-4 core package & demos
+    │   ├── .env.example                             # Environment variable template (Redis, Qdrant, LLM keys)
+    │   ├── Makefile                                 # Targets for install, Docker start/stop/clean, logs
+    │   ├── README_Version2.md                       # Phase 1-2 architectural and cost guide
+    │   ├── docker-compose.yml                       # Redis 7 Alpine + Qdrant v1.7.4 service definitions
+    │   ├── quickstart.sh                            # Automated setup check and Docker startup script
+    │   ├── redis.conf                               # Redis AOF persistence and allkeys-lru configuration
+    │   ├── requirements.txt                         # Core Python dependencies (redis, qdrant, embeddings, LLMs)
+    │   ├── demo_active_memories.py                  # 10-turn active memory tracking & update demo
+    │   ├── demo_phase4.py                           # Phase 4 5-signal ranking & manual consolidation demo
+    │   ├── example_active_memories.py               # Minimal 5-turn active memory JSON output example
+    │   ├── test_customer_conversation.py            # 60-turn payment/customer service conversation test
+    │   ├── memory/jennifer_martinez/                # Sample per-user Core Memory Markdown templates
+    │   │   ├── CONSTRAINTS.md / CORE.md / INSTRUCTIONS.md / PREFERENCES.md
+    │   └── src/                                     # Full Phase 1-4 Python package
+    │       ├── __init__.py                          # Package exports and Phase 2 optional import handling
+    │       ├── config.py                            # Phase 1-4 thresholds, weights, Redis keys, and env config
+    │       ├── consolidation_worker.py              # Phase 4 decay, merging, and core promotion worker
+    │       ├── embedding_service.py                 # Lazy-loaded all-MiniLM-L6-v2 embedding & cosine helpers
+    │       ├── extractor.py                         # 3-stage extraction pipeline & confidence modifiers
+    │       ├── flat_file_store.py                   # Markdown Core Memory reader/updater
+    │       ├── llm_extractor.py                     # Stage 3 Groq/OpenAI/Anthropic client & key rotation
+    │       ├── memory_system.py                     # Main MemorySystem orchestrator
+    │       ├── redis_store.py                       # Redis memory CRUD, dedup/type/recency indices, access tracking
+    │       ├── retriever.py                         # Phase 1 fallback & Phase 2-4 multi-signal retriever
+    │       └── vector_store.py                      # Qdrant client, collection setup, semantic search & dedup
+    └── memory-system-phase1-6/                      # Phase 5-6 hybrid retrieval, evaluation & diagnostics
+        ├── ARCHITECTURE.md                          # Detailed architecture, data flow, and latency diagrams
+        ├── CHANGELOG.md                             # Version 1.0.0 -> 2.0.0 changelog
+        ├── EXECUTIVE_SUMMARY.md                     # Stakeholder summary and ROI/cost breakdown
+        ├── QUICK_REFERENCE.md                       # Configuration and usage cheat sheet
+        ├── RESULTS_FEBRUARY_2026.md                 # February 2026 optimization and 1000-turn analysis
+        ├── requirements_evaluation.txt              # Evaluation, RAGAS, pytest, and plotting dependencies
+        ├── run_evaluation.py                        # Full Phase 5 evaluation suite runner (200 samples)
+        ├── demo_evaluation.py                       # Quick 10-conversation evaluation demo
+        ├── diagnostic_extraction_phases.py          # Phase 1/2/3 pass-rate diagnostic on payment messages
+        ├── diagnostic_long_term_recall.py           # Recency decay and 1000-turn recall diagnostic
+        ├── analyze_ranking_scores.py / detailed_ranking_analysis.py  # Ranking weight & score inspection scripts
+        ├── check_vector_storage.py                  # Redis vs Qdrant storage parity check
+        ├── debug_distance_sweep.py / debug_pref_vs_fact.py / debug_semantic_search.py / debug_turn_510.py
+        ├── quick_distance_test.py / regenerate_distance_sweep.py / verify_1000_turn.py
+        ├── visualize_recency_fix.py                 # Plots old (0.1) vs new (0.001) recency decay curves
+        ├── latency_results_1000_turns.txt           # Recorded 1000-turn processing/retrieval latency log
+        ├── evaluation/                              # Evaluation framework package
+        │   ├── __init__.py / README.md
+        │   ├── conversation_generator.py            # Synthetic conversation & distance-sweep generator
+        │   ├── evaluator.py                         # Extraction, retrieval, distance-sweep & consolidation evaluator
+        │   ├── metrics.py                           # Precision/Recall/F1, RAGAS-style metrics, MRR, decay/merge/promo
+        │   ├── fixtures/                            # Pre-generated test_conversations.json & distance_sweep_test.json
+        │   └── results/                             # evaluation_results.json & recency_decay_comparison.png
+        └── src/                                     # Phase 5-6 updated core modules (overlay on phase1-4/src)
+            ├── config.py                            # Hybrid retrieval, gentle decay (0.001), 4th Groq key, 30/40/10/5/15 weights
+            ├── extractor.py                         # Adds 12 payment/financial domain regex patterns
+            ├── memory_system.py                     # Propagates user_id to memories/retriever; optimizes clear check
+            ├── redis_store.py                       # Empty-check optimization in clear_all_memories()
+            ├── retriever.py                         # Dual-branch hybrid retrieval + user_id vector filtering
+            └── vector_store.py                      # Stores and filters by user_id in Qdrant payloads
+```
+
+> **Codebase Layout Note**: `memory-system-phase1-6/src/` contains only the 6 modules modified in Phases 5–6 (`config.py`, `extractor.py`, `memory_system.py`, `redis_store.py`, `retriever.py`, `vector_store.py`). Its modules import `.flat_file_store`, `.embedding_service`, `.llm_extractor`, and `.consolidation_worker` from the same `src` package, which reside in `Memory-System-phase1-4/src/`.
+
+---
+
+## Reliability, Guardrails & Error Handling
+
+- **Graceful Phase 2 & Phase 4 Degradation (`MemorySystem.__init__`)**: `VectorStore`, `EmbeddingService`, and `ConsolidationWorker` are lazy-loaded inside `try/except ImportError` and runtime `try/except Exception` blocks. If `qdrant-client`, `sentence-transformers`, or Qdrant itself is unavailable, `MemorySystem` sets `self._semantic_enabled = False` and falls back to Phase 1 Redis-only retrieval (`MemoryRetriever._retrieve_phase1`).
+- **Stage 3 LLM Failure & Rate-Limit Resilience (`LLMExtractor`)**:
+  - **Multi-Key Rotation**: `Groq` clients are initialized with `max_retries=0` so `_call_groq()` handles `429` / `rate_limit` / `too many requests` errors directly, rotating `_current_groq_key_index` across all configured `GROQ_API_KEYS` before raising if every key is exhausted.
+  - **Schema Validation & Self-Correction Retry**: `_parse_and_validate()` strips markdown code fences, validates that the parsed JSON is a `list` containing `["type", "key", "value", "confidence"]`, clamps `confidence` to `[0.0, 1.0]`, and on `json.JSONDecodeError` issues one corrective retry (`_retry_with_error`) feeding the error and truncated output back to the LLM.
+  - **Stage 2 Fallback**: In `MemoryExtractor.extract()`, any uncaught exception from `llm_extractor.extract()` logs an error and falls back to `stage2_memories`.
+- **Empty & Noise Input Guards**:
+  - `MemoryExtractor.should_extract()` rejects empty/short inputs (`len < 5`) and exact filler greetings before regex or LLM execution.
+  - `EmbeddingService.embed_text()` and `embed_texts()` return zero vectors (`[0.0] * 384`) for blank strings instead of failing encoder calls; `compute_similarity()` guards against division by zero when vector norms are `0` and clips cosine scores to `[0, 1]`.
+- **Token Budget & Superseding Guardrails (`MemoryRetriever`)**:
+  - `_filter_superseded()` strips memories where `superseded_by` is set so outdated facts do not leak after updates or merges.
+  - Retrieved sets are capped at `MAX_MEMORIES_TO_RETRIEVE` and trimmed to `MEMORY_TOKEN_BUDGET` (using a `50` tokens/memory estimate).
+- **Storage & Health Checks**:
+  - `RedisStore.__init__` executes `client.ping()` on startup to fail fast on unreachable Redis, converts `None`/booleans to Redis-safe strings on write and restores Python types on read, and exposes `health_check()` (alongside Qdrant `count()` and flat-file directory existence checks in `MemorySystem.health_check()`).
+  - `FlatFileStore` auto-creates `memory/<user_id>/` and touches missing Markdown files on initialization, wrapping file I/O in `try/except`.
+
+---
+
+## Local Setup & Installation
 
 ### 1. Prerequisites
-
 - Python 3.8+
-- Docker and Docker Compose (for Redis and Qdrant)
+- Docker & Docker Compose (for Redis and Qdrant)
 
-### 2. Setup
+### 2. Clone & Start Backing Services (Redis + Qdrant)
 
 ```bash
-# Clone/navigate to the project directory
-cd memory-system
+git clone https://github.com/prathamesh-6099/Memory-management-System-.git
+cd Memory-management-System-/Memory-System-phase1-4
 
-# Install Python dependencies
-pip install -r requirements.txt
-
-# Start Redis and Qdrant
+# Start Redis (port 6379) and Qdrant (ports 6333/6334)
 docker-compose up -d
-
-# Verify services are running
 docker-compose ps
 ```
 
-### 3. Run the Demo
+### 3. Install Python Dependencies
 
 ```bash
-# Set your LLM API key(s) first:
-# For Groq (fastest, recommended): 
-#   Single key: set GROQ_API_KEY=your_key_here
-#   Multiple keys for rate limit rotation: 
-#     set GROQ_API_KEY_1=your_first_key
-#     set GROQ_API_KEY_2=your_second_key
-# For OpenAI: set OPENAI_API_KEY=your_key_here
-# For Anthropic: set ANTHROPIC_API_KEY=your_key_here
+# Core dependencies (from Memory-System-phase1-4/)
+pip install -r requirements.txt
 
-# Phase 4 demo (consolidation & 5-signal ranking)
+# Note: src/config.py imports `from dotenv import load_dotenv`, which is not listed
+# in requirements.txt; install python-dotenv explicitly if not already present:
+pip install python-dotenv
+
+# Optional: Phase 5 evaluation & visualization dependencies
+pip install -r ../memory-system-phase1-6/requirements_evaluation.txt
+```
+
+### 4. Configure Environment Variables
+
+Copy the template and set values in `.env` inside your working project directory (`Memory-System-phase1-4/.env` or `memory-system-phase1-6/.env`):
+
+```bash
+cp .env.example .env
+```
+
+Exact environment variable names read by `src/config.py`:
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `REDIS_HOST` | `localhost` | Redis server hostname |
+| `REDIS_PORT` | `6379` | Redis server port |
+| `REDIS_DB` | `0` | Redis database index |
+| `QDRANT_HOST` | `localhost` | Qdrant server hostname |
+| `QDRANT_PORT` | `6333` | Qdrant HTTP port |
+| `QDRANT_COLLECTION` | `memory_vectors` | Qdrant collection name |
+| `LLM_EXTRACTION_MODEL` | `llama-3.3-70b-versatile` | Model identifier for Stage 3 LLM extraction |
+| `GROQ_API_KEY` | `None` | Primary Groq API key (when `LLM_PROVIDER = "groq"`) |
+| `GROQ_API_KEY_1` | `None` | Optional 2nd Groq API key for 429 rate-limit rotation |
+| `GROQ_API_KEY_2` | `None` | Optional 3rd Groq API key for 429 rate-limit rotation |
+| `GROQ_API_KEY_3` | `None` | Optional 4th Groq API key (supported in `memory-system-phase1-6/src/config.py`) |
+| `OPENAI_API_KEY` | `None` | OpenAI API key (when `LLM_PROVIDER = "openai"` in `src/config.py`) |
+| `ANTHROPIC_API_KEY` | `None` | Anthropic API key (when `LLM_PROVIDER = "anthropic"` in `src/config.py`) |
+| `LOG_LEVEL` | `INFO` | Logging level string |
+
+*Note: `LLM_PROVIDER` (default `"groq"`) and `STAGE_3_ENABLED` (default `True`) are configured directly in `src/config.py` rather than via `os.getenv`.*
+
+### 5. Run Demos & Evaluation
+
+**Run Phase 1–4 demos (from `Memory-System-phase1-4/`):**
+
+```bash
+python example_active_memories.py
+python demo_active_memories.py
 python demo_phase4.py
-
-# Comprehensive test (all phases, 120+ turns, 3 consolidation cycles)
-python test_all_phases.py
-
-# Full conversation test (60-turn customer service scenario with active memory tracking)
 python test_customer_conversation.py
+```
 
-# Active memory tracking demo (10-turn demonstration)
-python demo_active_memories.py
+**Run Phase 5–6 evaluation & diagnostics (from `memory-system-phase1-6/`):**
 
-# Simple active memory example (5 turns)
-python example_active_memories.py
+Because `memory-system-phase1-6/src/` contains only the 6 Phase 5–6 updated files, copy or merge the missing modules (`__init__.py`, `flat_file_store.py`, `embedding_service.py`, `llm_extractor.py`, `consolidation_worker.py`) from `../Memory-System-phase1-4/src/` into `src/` before executing:
 
-# Phase 5: Run comprehensive evaluation (200 test conversations)
-pip install -r requirements_evaluation.txt
-python run_evaluation.py
+```bash
+cd ../memory-system-phase1-6
+cp -n ../Memory-System-phase1-4/src/{__init__,flat_file_store,embedding_service,llm_extractor,consolidation_worker}.py src/
 
-# 1000-turn latency test (production validation)
-python test_1000_turn_latency.py
-
-# Diagnostic tool for extraction phases
+# Run extraction diagnostics, quick 10-conversation demo, or full 200-conversation evaluation
 python diagnostic_extraction_phases.py
-```
-
-> 📊 **See [RESULTS_FEBRUARY_2026.md](RESULTS_FEBRUARY_2026.md) for detailed optimization results and performance analysis**
-
-The demos demonstrate:
-
-**demo_phase4.py**:
-1. Full 4-phase system with LLM extraction
-2. Semantic search and 5-signal ranking
-3. Background consolidation triggering
-4. Memory decay, merging, and promotion
-
-**test_all_phases.py** (comprehensive):
-1. Process 120+ conversation turns with 60+ extractable memories
-2. Trigger automatic consolidation 3 times (at turns 50, 100, 150)
-3. Demonstrate all 4 phases working together
-4. Show memory decay, merging, and promotion to core memory
-5. Test 5-signal ranking with various query types
-6. Multi-API key rotation (avoids rate limits)
-
-**test_customer_conversation.py**:
-1. Realistic 60-turn customer service conversation
-2. Extract customer information, preferences, and transaction details
-3. Demonstrate active memory tracking at each turn
-4. Show which memories influenced each response with full metadata
-
-**test_1000_turn_latency.py** (production validation):
-1. 1000 conversation turns in payment reminder domain
-2. Comprehensive latency measurement (processing + retrieval)
-3. Multi-key API rotation demonstration
-4. Performance validation across extended conversations
-5. Detailed statistics: mean, median, P95, P99, throughput
-6. Results saved to latency_results_1000_turns.txt
-
-**diagnostic_extraction_phases.py** (debugging):
-1. Test extraction phases independently (Phase 1, 2, 3)
-2. 15 payment domain test messages
-3. Phase-by-phase pass rates and extraction counts
-4. Identify bottlenecks in extraction pipeline
-
-**demo_active_memories.py**:
-1. 10-turn conversation showing memory tracking
-2. Exposes which memories influenced each response
-3. Shows memory evolution: origin_turn, last_used_turn, access_count
-4. Demonstrates memory persistence across turns
-
-## Project Structure
-
-```
-memory-system-phase1/
-├── docker-compose.yml          # Redis + Qdrant setup
-├── redis.conf                  # Redis configuration (AOF persistence)
-├── requirements.txt            # Python dependencies
-├── requirements_evaluation.txt # Phase 5 evaluation dependencies
-├── .env.example                # Environment variable template
-├── .gitignore                  # Git ignore patterns
-├── README.md                   # This file
-├── RESULTS_FEBRUARY_2026.md    # Optimization results & benchmarks (NEW)
-├── demo_phase4.py              # Phase 4 demo (consolidation)
-├── test_all_phases.py          # Comprehensive test (120+ turns)
-├── test_customer_conversation.py  # Customer service test (60 turns)
-├── test_1000_turn_latency.py   # 1000-turn latency validation (NEW)
-├── diagnostic_extraction_phases.py # Extraction phase diagnostics (NEW)
-├── demo_active_memories.py     # Active memory tracking demo
-├── example_active_memories.py  # Simple active memory example
-├── run_evaluation.py           # Phase 5 evaluation runner
-├── memory/                     # Flat file storage
-│   ├── user_1/                 # Per-user directory
-│   │   ├── CORE.md             # Core identity (always injected)
-│   │   ├── PREFERENCES.md      # User preferences
-│   │   ├── INSTRUCTIONS.md     # Behavioral instructions
-│   │   └── CONSTRAINTS.md      # Hard constraints
-│   └── jennifer_martinez/      # Another user example
-└── src/                        # Source code
-    ├── __init__.py
-    ├── config.py               # Configuration & tunable parameters
-    ├── flat_file_store.py      # Flat file storage layer
-    ├── redis_store.py          # Redis storage layer (with superseding)
-    ├── extractor.py            # Memory extraction (Stage 1, 2 & 3) + payment patterns
-    ├── llm_extractor.py        # Phase 3: LLM extraction (multi-key rotation)
-    ├── retriever.py            # Memory retrieval (hybrid + 5-signal ranking)
-    ├── memory_system.py        # Main orchestrator (with active memory tracking)
-    ├── embedding_service.py    # Phase 2: Embedding generation
-    ├── vector_store.py         # Phase 2: Qdrant vector store
-    └── consolidation_worker.py # Phase 4: Background consolidation
-```
-
-## Usage
-
-### Basic Usage
-
-```python
-from src import MemorySystem
-
-# Initialize for a user
-memory = MemorySystem(user_id="alice")
-
-# Process each conversation turn
-for user_message in conversation:
-    memory_context, stats = memory.process_turn(user_message)
-    
-    # Access active memories that influenced this response
-    active_memories = stats.get('active_memories', [])
-    for mem in active_memories:
-        print(f"Memory {mem['memory_id']} influenced response:")
-        print(f"  Content: {mem['content']}")
-        print(f"  Origin: Turn {mem['origin_turn']}")
-        print(f"  Last Used: Turn {mem['last_used_turn']}")
-        print(f"  Confidence: {mem['confidence']:.2f}")
-    
-    # Inject memory_context into your LLM prompt
-    prompt = f"""
-    {memory_context}
-    
-    User: {user_message}
-    Assistant: 
-    """
-    
-    # Generate response with your LLM
-    response = your_llm(prompt)
-```
-
-### Active Memory Tracking
-
-The system exposes which memories influenced each response:
-
-```python
-# Process a turn
-_, stats = memory.process_turn("What are my scheduling preferences?")
-
-# Get active memories
-active_memories = stats['active_memories']
-
-# Example output:
-# [
-#   {
-#     "memory_id": "mem_0142",
-#     "content": "call_preference: after 11 AM",
-#     "type": "preference",
-#     "origin_turn": 1,
-#     "last_used_turn": 412,
-#     "confidence": 0.95,
-#     "mention_count": 1,
-#     "access_count": 15
-#   }
-# ]
-```
-
-This allows you to:
-- Track which memories influenced each response
-- Debug retrieval behavior  
-- Audit memory usage over time
-- Validate memory relevance
-
-### Retrieval Only
-
-```python
-# Get memory context without processing the turn
-memory_context = memory.get_prompt_context(
-    user_message="What's my manager's name?",
-    priority_types=["entity", "preference"]
-)
-```
-
-### Update Core Memory
-
-```python
-# Update a field in core identity
-memory.update_core_memory(
-    file="CORE.md",
-    section="Identity", 
-    field="Name",
-    value="Alice"
-)
-```
-
-### Statistics
-
-```python
-stats = memory.get_statistics()
-print(f"Total memories: {stats['total_memories']}")
-print(f"Memories by type: {stats['memories_by_type']}")
-```
-
-## How It Works
-
-### Memory Layers
-
-1. **Core Memory** (Flat Files)
-   - Always injected into every prompt
-   - Contains: name, language, timezone, core preferences
-   - Human-readable Markdown files
-   - ~200-500 tokens
-
-2. **Long-Term Memory** (Redis)
-   - Selectively retrieved based on current message
-   - Contains: preferences, constraints, entities, commitments
-   - Indexed by type and recency
-   - ~500 tokens budget
-
-### Extraction Pipeline (Phase 1 & 3)
-
-**Stage 1: Sensory Filter** (Heuristic)
-- Fast pattern matching
-- Filters out ~60% of turns (greetings, acknowledgments)
-- Weighted scoring: length, keywords, questions, specificity
-
-**Stage 2: Pattern-Based Classifier**
-- Regex patterns for each memory type
-- Extracts key-value pairs
-- Assigns confidence scores
-- Types: preference, constraint, entity, instruction, commitment, fact
-
-**Domain-Specific Pattern Groups:**
-- **Personal Assistant**: Name, preferences, locations, schedules (8 patterns)
-- **Payment/Financial**: Account numbers, amounts, due dates, payment status, arrangements (13 patterns)
-- **General**: Entities, facts, commitments (5+ patterns)
-
-**Payment Domain Examples:**
-- Account numbers: `account ending in 4567` → entity (confidence: 0.95)
-- Payment amounts: `payment of $450` → fact (confidence: 0.90)
-- Due dates: `due on February 5th` → fact (confidence: 0.90)
-- Payment status: `payment received 3 days ago` → fact (confidence: 0.85)
-- Arrangements: `payment extension of 10 days` → commitment (confidence: 0.85)
-
-**Stage 3: LLM Extraction** _(Phase 3)_
-- Uses OpenAI, Anthropic, or Groq for complex extraction
-- Escalates when Stage 2 confidence < 0.7 or no results
-- Structured JSON extraction with confidence scores
-- Detects memory updates and contradictions
-- Target latency: ~1-3s (Groq), ~200-500ms (standard APIs)
-
-### Retrieval Strategy
-
-#### Phase 1 (Basic Retrieval)
-1. **Always-On Types**: constraint, instruction (always retrieved)
-2. **Recency**: Recent memories with exponential decay
-3. **Priority Types**: User-specified types to prioritize
-
-#### Phase 2 (Semantic Search + Multi-Signal Ranking)
-
-Phase 2 uses a **multi-signal ranking** formula that combines three signals:
-
-```
-final_score = w_semantic × semantic_score + w_type × type_priority + w_recency × recency_score
-```
-
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| **Semantic** | 0.5 | Cosine similarity between query and memory embeddings |
-| **Type Priority** | 0.25 | Memory type importance (constraints > instructions > preferences) |
-| **Recency** | 0.25 | Exponential decay based on turns since memory creation |
-
-#### Phase 5+ (Hybrid Retrieval)
-
-**Dual-Branch Architecture:**
-1. **Semantic Branch**: Filtered by similarity threshold (MIN_SEMANTIC_SCORE: 0.3)
-2. **Recency Branch**: Unfiltered recent memories (last 100 turns)
-3. **Merge & Deduplicate**: Combines both branches for comprehensive coverage
-
-**5-Signal Ranking Formula** (Phase 4 Enhanced):
-```
-final_score = w_semantic × semantic_score + w_type × type_priority + w_recency × recency_score 
-              + w_frequency × access_frequency + w_confidence × confidence_score
-```
-
-| Signal | Weight | Description |
-|--------|--------|-------------|
-| **Semantic** | 0.30 | Cosine similarity between query and memory embeddings |
-| **Type Priority** | 0.40 | Memory type importance (constraints > instructions > preferences) |
-| **Recency** | 0.10 | Exponential decay (rate: 0.001, max: 5000 turns) |
-| **Frequency** | 0.05 | Access count normalized by logarithmic scaling |
-| **Confidence** | 0.15 | Memory confidence score (0.6-0.95) |
-
-**Results:**
-- **Long-term recall: 100%** at all distances (10, 50, 100, 500, 1000 turns)
-- **Context recall: 80.1%** (comprehensive context injection)
-- **Extraction F1: 89.5%** (high precision and recall)
-
-**Type Priority Values:**
-- constraint: 1.0 (highest - safety critical)
-- instruction: 0.95 (behavioral guidance)
-- commitment: 0.8 (time-sensitive)
-- preference: 0.7 (user experience)
-- entity: 0.6 (context)
-- fact: 0.5 (general knowledge)
-- event: 0.4 (lowest)
-
-### Deduplication (Phase 1 & 3)
-
-**Phase 1: Key-Based Deduplication**
-- Redis dedup index: `{type}:{key}` → `memory_id`
-- Prevents storing identical memories
-- Updates recency of existing memories instead
-
-**Phase 3: Semantic Deduplication**
-- Uses vector similarity (cosine score > 0.92 = duplicate)
-- Catches near-duplicates with different wording:
-  - "I prefer calls after 11 AM"
-  - "Call me after 11 in the morning"
-- Boosts confidence when repeated
-- Supersedes old memories when updates detected
-
-## Configuration
-
-All tunable parameters are in `src/config.py`:
-
-### Phase 1 Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `SENSORY_FILTER_THRESHOLD` | 0.3 | Minimum score to pass heuristic filter |
-| `EXTRACTION_CLASSIFIER_THRESHOLD` | 0.6 | Minimum confidence to store memory |
-| `MAX_MEMORIES_TO_RETRIEVE` | 10 | Top K memories to inject |
-| `MEMORY_TOKEN_BUDGET` | 500 | Max tokens for retrieved memories |
-| `CORE_MEMORY_TOKEN_BUDGET` | 500 | Max tokens for core memory |
-
-### Phase 2 Parameters
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `SEMANTIC_SEARCH_ENABLED` | True | Enable/disable semantic search |
-| `SEMANTIC_SEARCH_LIMIT` | 20 | Number of candidates from vector search |
-| `MIN_SEMANTIC_SCORE` | 0.3 | Minimum similarity score threshold |
-| `QDRANT_HOST` | localhost | Qdrant server host |
-| `QDRANT_PORT` | 6333 | Qdrant server port |
-| `EMBEDDING_MODEL` | all-MiniLM-L6-v2 | Sentence-transformers model |
-| `RANKING_WEIGHTS.semantic` | 0.5 | Weight for semantic similarity |
-| `RANKING_WEIGHTS.type` | 0.25 | Weight for type priority |
-| `RANKING_WEIGHTS.recency` | 0.25 | Weight for recency score |
-
-### Phase 3 Parameters (NEW)
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `STAGE_3_ENABLED` | False | Enable/disable LLM-based extraction |
-| `LLM_PROVIDER` | groq | LLM provider: "openai", "anthropic", "groq" |
-| `LLM_EXTRACTION_MODEL` | llama-3.3-70b-versatile | Model for Stage 3 extraction |
-| `STAGE_3_CONFIDENCE_THRESHOLD` | 0.7 | Escalate to LLM if Stage 2 < this |
-| `STAGE_3_MAX_TOKENS` | 500 | Max tokens for LLM response (prevents JSON cutoff) |
-| `STAGE_3_TEMPERATURE` | 0.1 | Temperature for consistent extraction |
-| `GROQ_API_KEYS` | Array of keys | Support for 4 simultaneous API keys (auto-rotation) |
-| `SEMANTIC_DEDUP_ENABLED` | True | Enable semantic deduplication |
-| `SEMANTIC_DEDUP_THRESHOLD` | 0.92 | Similarity score to consider duplicate |
-| `MIN_CONFIDENCE_TO_STORE` | 0.6 | Discard memories below this confidence |
-| `CONFIDENCE_BOOST_PER_MENTION` | 0.1 | Boost confidence when repeated |
-| `MAX_CONFIDENCE` | 0.95 | Maximum confidence after boosts |
-
-**Multi-Key API Rotation:**
-- Configure up to 4 Groq API keys via environment variables: `GROQ_API_KEY`, `GROQ_API_KEY_1`, `GROQ_API_KEY_2`, `GROQ_API_KEY_3`
-- Automatic rotation on rate limit errors (429 status)
-- Total capacity: 400k tokens/day, 48k tokens/minute
-- Enables high-volume testing and production workloads
-
-### Phase 4 Parameters (NEW)
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `CONSOLIDATION_ENABLED` | True | Enable/disable background consolidation |
-| `CONSOLIDATION_INTERVAL_TURNS` | 50 | Turns between consolidation runs |
-| `MEMORY_DECAY_ENABLED` | True | Enable memory decay for old memories |
-| `MEMORY_MERGE_ENABLED` | True | Enable merging of similar memories |
-| `PROMOTION_ENABLED` | True | Enable promotion to Core Memory |
-| `DECAY_TURNS_THRESHOLD` | 100 | Turns before decay starts |
-| `DECAY_FACTOR` | 0.95 | Confidence multiplier per decay cycle |
-| `MERGE_SIMILARITY_THRESHOLD` | 0.88 | Similarity to consider for merging |
-| `PROMOTION_CONFIDENCE_THRESHOLD` | 0.85 | Min confidence for promotion |
-| `PROMOTION_MENTION_THRESHOLD` | 3 | Min mentions for promotion |
-| `PROMOTION_ACCESS_THRESHOLD` | 5 | Min accesses for promotion |
-| `RANKING_WEIGHTS_5_SIGNAL.semantic` | 0.30 | Weight for semantic similarity (optimized) |
-| `RANKING_WEIGHTS_5_SIGNAL.type` | 0.40 | Weight for type priority (optimized) |
-| `RANKING_WEIGHTS_5_SIGNAL.recency` | 0.10 | Weight for recency score (optimized) |
-| `RANKING_WEIGHTS_5_SIGNAL.frequency` | 0.05 | Weight for access frequency (optimized) |
-| `RANKING_WEIGHTS_5_SIGNAL.confidence` | 0.15 | Weight for confidence score (optimized) |
-
-### Phase 5+ Parameters (Hybrid Retrieval)
-
-| Parameter | Default | Description |
-|-----------|---------|-------------|
-| `HYBRID_RETRIEVAL_ENABLED` | True | Enable dual-branch hybrid retrieval |
-| `RECENCY_DECAY_RATE` | 0.001 | Exponential decay rate for recency scoring |
-| `RECENCY_DECAY_MAX_TURNS` | 5000 | Maximum turns before recency score floors |
-
-## What's Implemented
-
-### Phase 1
-- ✅ Flat file storage with human-editable Markdown
-- ✅ Redis storage with AOF persistence
-- ✅ Two-stage extraction (heuristic + pattern classifier)
-- ✅ Type-based and recency-based retrieval
-- ✅ Deduplication
-- ✅ Memory indices (type, recency)
-- ✅ Full pipeline orchestration
-- ✅ Statistics and monitoring
-
-### Phase 2
-- ✅ Vector store (Qdrant) for semantic embeddings
-- ✅ Embedding generation with sentence-transformers (all-MiniLM-L6-v2)
-- ✅ Semantic similarity search
-- ✅ Multi-signal ranking (semantic + type + recency)
-- ✅ Configurable ranking weights
-- ✅ Graceful fallback to Phase 1 if Qdrant unavailable
-
-### Phase 3
-- ✅ Stage 3 LLM-based extraction (OpenAI, Anthropic, Groq)
-- ✅ Escalation logic (low confidence → LLM)
-- ✅ Semantic deduplication using vector similarity
-- ✅ Memory superseding and update detection
-- ✅ Confidence modifiers (certainty words)
-- ✅ Confidence boosting for repeated mentions
-- ✅ Superseded memory filtering in retrieval
-
-### Phase 4
-- ✅ Background consolidation worker
-- ✅ Memory decay for old/unused memories
-- ✅ Memory merging for semantically similar content
-- ✅ Promotion to Core Memory files
-- ✅ 5-signal ranking (semantic + type + recency + frequency + confidence)
-- ✅ Access tracking and frequency scoring
-- ✅ Configurable consolidation intervals
-
-### Phase 5
-- ✅ RAGAS-based evaluation framework
-- ✅ Synthetic conversation generator (200 test samples)
-- ✅ Extraction accuracy metrics (Precision, Recall, F1)
-- ✅ Retrieval quality metrics (Context Precision/Recall, MRR)
-- ✅ Distance sweep tests (10-1000 turn recall)
-- ✅ Consolidation quality evaluation
-- ✅ Automated test runner with comprehensive reporting
-
-## What's Coming Next
-
-### Phase 6 (Future)
-- Parameter tuning (grid search for optimal ranking weights)
-- Production monitoring and alerts
-- A/B testing framework for parameter optimization
-- Performance optimization and caching strategies
-- Documentation and deployment guides
-
-### Potential Enhancements
-- **Additional Domain Support**: Healthcare, legal, customer service patterns
-- **Multi-language Support**: Extend patterns for non-English conversations
-- **Parallel Retrieval**: Run semantic + recency branches in parallel (50% latency reduction)
-- **Memory Summarization**: Compress old memories for token efficiency
-- **Adaptive Thresholds**: ML-based threshold tuning per user
-- **Memory Graphs**: Network relationships between memories
-- **Explainability Interface**: "Why was this memory retrieved?" debugging
-
-### Comprehensive Test
-
-The `test_all_phases.py` runs a full system test:
-
-```bash
-python test_all_phases.py
-```
-
-It validates:
-- All 4 phases working together (120+ turns)
-- Automatic consolidation triggering (3 cycles at turns 50, 100, 150)
-- 60+ memory extractions from realistic dialogue
-- 5-signal ranking effectiveness
-- Memory decay, merging, and promotion to core memory
-- Multi-API key rotation (prevents rate limit issues)
-- Performance metrics across extended conversations
-
-### Customer Service Test
-
-The `test_customer_conversation.py` runs a realistic scenario:
-
-```bash
-python test_customer_conversation.py
-```
-
-It validates:
-- 60-turn customer service conversation
-- Extraction of entities, facts, preferences, and constraints
-- Active memory tracking (which memories influenced each response)
-- Memory persistence and access count tracking
-- JSON output format for integration
-
-### Active Memory Demos
-
-These demonstrate the active memory tracking feature:
-
-```bash
-# 10-turn comprehensive demo
-python demo_active_memories.py
-
-# 5-turn simple example
-python example_active_memories.py
-```
-
-They show:
-- Which memories influenced each response
-- Memory metadata: origin_turn, last_used_turn, access_count, confidence
-- Memory evolution across conversation turns
-- JSON output format for debugging and auditing
-
-## Troubleshooting
-
-### Redis Connection Error
-
-```
-redis.exceptions.ConnectionError: Error connecting to Redis
-```
-
-**Solution**: Make sure Redis is running:
-```bash
-docker-compose up -d
-docker-compose ps  # Should show redis as "Up"
-```
-
-### Qdrant Connection Error (Phase 2)
-
-```
-Failed to connect to Qdrant
-```
-
-**Solution**: Make sure Qdrant is running:
-```bash
-docker-compose up -d
-docker-compose ps  # Should show qdrant as "Up"
-```
-
-If Qdrant is not available, the system will automatically fall back to Phase 1 mode (non-semantic retrieval).
-
-### Slow First Query (Phase 2)
-
-The first query after startup may take a few seconds as the embedding model (all-MiniLM-L6-v2) is loaded. Subsequent queries will be much faster.
-
-### No Memories Extracted
-
-If the demo shows 0 memories extracted, check:
-1. Extraction thresholds in `config.py`
-2. Pattern matching in `extractor.py`
-3. Enable DEBUG logging to see filtering decisions
-
-### Memory Not Retrieved
-
-If memories are stored but not retrieved:
-1. Check retrieval strategy in `retriever.py`
-2. Verify memory types match priority types
-3. Check token budget limits
-4. (Phase 2) Check `MIN_SEMANTIC_SCORE` threshold
-
-## Architecture Notes
-
-This implementation follows the spec in `LONG_FORM_MEMORY_SYSTEM_Version2.md`:
-
-- **Context ≠ Memory**: Context is ephemeral (current window), Memory is persistent
-- **Five-stage memory pipeline**: Sensory → Encoding → Storage → Retrieval → Forgetting
-- **Human-like memory model**: Inspired by cognitive science research
-- **Forgetting is essential**: Phase 4 will add decay and consolidation
-
-## Performance
-
-### 1000-Turn Production Validation (February 2026)
-
-**Test Configuration:**
-- 1000 conversation turns (payment reminder domain)
-- 4 Groq API keys with rotation
-- Full extraction + retrieval pipeline
-- Comprehensive latency measurement
-
-**Latency Results:**
-
-| Metric | Mean | Median | P95 | P99 | Min | Max |
-|--------|------|--------|-----|-----|-----|-----|
-| **Processing (Injection)** | 575ms | 350ms | 1333ms | 2042ms | 25ms | 25764ms |
-| **Retrieval (Extraction)** | 294ms | 296ms | 379ms | 428ms | 63ms | 575ms |
-
-**Throughput:**
-- Total time: **9.58 minutes** (574.6 seconds)
-- Throughput: **1.74 turns/second**
-- Memories stored: **40** (0.04 per turn)
-- API rotation: Smooth distribution across all 4 keys
-
-**Extraction Pipeline Efficiency:**
-- Phase 1 (Sensory Filter): **73.3%** pass rate
-- Phase 2 (Pattern Matching): **46.7%** extraction rate
-- Phase 3 (LLM Fallback): **13.3%** escalation rate ✅
-- Result: 87% of memories extracted without LLM (cost-efficient)
-
-**Long-Term Recall (Distance Sweep):**
-
-| Distance | Recall | Status |
-|----------|--------|--------|
-| 10 turns | **100%** | ✅ |
-| 50 turns | **100%** | ✅ |
-| 100 turns | **100%** | ✅ |
-| 500 turns | **100%** | ✅ |
-| 1000 turns | **100%** | ✅ |
-
-**Context Quality:**
-- Context Recall: **80.1%**
-- Context Precision: High (filtered by 5-signal ranking)
-- Extraction F1: **89.5%**
-
-### Component Performance (All 5 Phases)
-
-| Operation | Target | Actual (Measured) |
-|-----------|--------|-------------------|
-| **Retrieval** | <50ms | 24-52ms (cold), 294ms (1000-turn mean) ✅ |
-| **Storage** | <10ms | 130-233ms (with vector indexing) |
-| **LLM Extraction (Groq)** | 50-200ms | 1.1-3.2s (Groq API latency) |
-| **Embedding Model Load** | - | ~16s (one-time cold start) |
-| **Semantic Search** | - | 24-35ms ✅ |
-| **Hybrid Retrieval** | - | 294ms mean (includes semantic + recency branches) ✅ |
-
-### Phase-Specific Performance
-
-**Phase 1 (Basic):**
-- Extraction: ~1-2ms per turn (heuristic + pattern matching)
-- Storage: <10ms per operation
-
-**Phase 2 (Semantic Search):**
-- First query: ~16-26s (embedding model cold start)
-- Subsequent queries: 24-52ms
-- Vector indexing adds ~20-50ms to storage
-
-**Phase 3 (LLM Extraction):**
-- Groq API latency: 1.1-3.2s per extraction
-- Includes retry logic for JSON parsing errors
-- Semantic deduplication: <50ms
-
-## License
-
-This is a reference implementation based on the memory system specification.
-
-## Evaluation (Phase 5)
-
-### Running Evaluation
-
-```bash
-# Install evaluation dependencies
-pip install -r requirements_evaluation.txt
-
-# Run full evaluation suite (generates 200 test conversations)
+python demo_evaluation.py
 python run_evaluation.py
 ```
 
-### Evaluation Metrics
-
-**Extraction Metrics:**
-- Precision, Recall, F1 Score
-- Tests accuracy of memory extraction (Phases 1-3)
-
-**Retrieval Metrics (RAGAS-style):**
-- Context Precision: Relevance of retrieved memories
-- Context Recall: Coverage of ground truth memories
-- MRR (Mean Reciprocal Rank): Ranking quality
-- Top-K accuracy: Performance at different K values
-
-**Distance Sweep:**
-- Recall at 10, 50, 100, 500, 1000 turns
-- Critical test for long-form memory capability
-
-**Consolidation Metrics:**
-- Decay appropriateness
-- Merge quality (duplicate reduction)
-- Promotion success rate
-
-### Evaluation Results
-
-Results are saved to `evaluation/results/evaluation_results.json` with:
-- Per-conversation detailed metrics
-- Aggregated statistics across 200 conversations
-- Performance benchmarks for each phase
-
-## Contributing
-
-All 5 phases are now implemented and verified working. Contributions welcome for:
-- Bug fixes
-- Performance improvements
-- Documentation
-- Test cases
-- Phase 6 implementation (production monitoring, parameter tuning)
-
-See "What's Coming Next" section for planned features.
-
 ---
 
-## Key Resources & Documentation
+## Future Improvements
 
-### 📚 Documentation Files
-- **[README.md](README.md)** - Main project documentation (this file)
-- **[RESULTS_FEBRUARY_2026.md](RESULTS_FEBRUARY_2026.md)** - Comprehensive optimization results and performance benchmarks ⭐
-- **[LONG_FORM_MEMORY_SYSTEM_Version2.md](LONG_FORM_MEMORY_SYSTEM_Version2.md)** - System specification and architecture
-
-### 🧪 Test & Diagnostic Files
-- **[test_1000_turn_latency.py](test_1000_turn_latency.py)** - Production-scale latency validation
-- **[diagnostic_extraction_phases.py](diagnostic_extraction_phases.py)** - Extraction pipeline diagnostics
-- **[test_all_phases.py](test_all_phases.py)** - Comprehensive 120+ turn test
-- **[test_customer_conversation.py](test_customer_conversation.py)** - Realistic 60-turn scenario
-- **[run_evaluation.py](run_evaluation.py)** - RAGAS-based evaluation (200 conversations)
-
-### 🎯 Quick Performance Reference
-
-| Metric | Value | Status |
-|--------|-------|--------|
-| **Long-term Recall (1000 turns)** | 100% | ✅ Production-ready |
-| **Context Recall** | 80.1% | ✅ High quality |
-| **Extraction F1** | 89.5% | ✅ High precision/recall |
-| **Mean Processing Latency** | 575ms | ✅ Sub-second |
-| **Mean Retrieval Latency** | 294ms | ✅ Consistent |
-| **Throughput** | 1.74 turns/sec | ✅ High-volume capable |
-| **LLM Call Reduction** | 87% | ✅ Cost-efficient |
-| **API Scalability** | 4-key rotation | ✅ 400k tokens/day |
-
-### 🚀 Recent Improvements Summary
-
-- **Hybrid Retrieval**: Dual-branch architecture (semantic + recency) → **100% long-term recall**
-- **5-Signal Ranking**: Rebalanced weights → **80.1% context recall** (up from 68.3%)
-- **Multi-Key Rotation**: 4 API keys → **400k tokens/day capacity** (4x scalability)
-- **1000-Turn Validation**: Production testing → **consistent sub-second latency** at scale
-
-📊 **For detailed analysis, benchmarks, and before/after comparisons, see [RESULTS_FEBRUARY_2026.md](RESULTS_FEBRUARY_2026.md)**
-
----
-
-
-The memory system is validated and ready for production deployment with:
-- ✅ 100% long-term recall (10-1000 turn validation)
-- ✅ Sub-second latency (575ms mean processing)
-- ✅ High throughput (1.74 turns/second sustained)
-- ✅ Cost efficiency (87% reduction in LLM calls)
-- ✅ Scalability (multi-key rotation, 400k tokens/day)
-- ✅ Production testing (1000-turn validation completed)
-- ✅ Comprehensive monitoring (latency, recall, extraction metrics)
-
-**Last Updated:** February 13, 2026
+1. **Unify Package Layout & Dependency Manifests**: Merge `Memory-System-phase1-4/src/` and `memory-system-phase1-6/src/` into a single installable Python package (`pyproject.toml`), add `python-dotenv` to `requirements.txt` and `requirements_evaluation.txt`, and fix stale script references (such as `demo.py` in `Makefile`/`quickstart.sh` and `process_message` in `diagnostic_long_term_recall.py`).
+2. **True Multi-Tenant Redis Key Isolation**: While `memory-system-phase1-6` adds `user_id` filtering to `VectorStore`, `RedisStore` still uses global keys (`mem:<id>`, `dedup:<type>:<key>`, `type:<type>`, `recent_memories`). Namespace all Redis keys and indices by `user_id` (e.g., `user:<user_id>:recent_memories`) so the recency branch, `get_memories_by_type()`, and `clear_all_memories()` remain strictly isolated per user.
+3. **Non-Blocking Stage 3 Extraction & API Wrapper**: `MemorySystem.process_turn()` currently executes Stage 3 LLM calls (1.1–3.2s) and periodic `ConsolidationWorker` sweeps synchronously on the request path. Moving extraction/consolidation to an async queue and exposing `MemorySystem` behind a lightweight FastAPI service would decouple turn-response latency from background memory maintenance.
